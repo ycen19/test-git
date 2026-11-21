@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Алгоритм кондиционера</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+  <style>body{margin:0;font:14px system-ui,-apple-system,Segoe UI,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
+</head>
+<body>
+<style>
+/* Layout: schematic panel — tall scrollable flowchart beside a fixed instrument rail */
+:root {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --surface-2: #f6f8fb;
+  --ink: #16202e;
+  --muted: #5d6c80;
+  --line: #ccd6e2;
+  --accent: #1f6feb;
+  --warm: #d9622b;
+  --bad: #c0392b;
+  --ok: #1f7a55;
+  --shadow: 0 1px 2px rgba(22, 32, 46, .06), 0 8px 24px rgba(22, 32, 46, .07);
+  --sans: 'IBM Plex Sans', system-ui, -apple-system, Segoe UI, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e141d;
+    --surface: #161f2b;
+    --surface-2: #1b2634;
+    --ink: #e7eef7;
+    --muted: #93a3b8;
+    --line: #2b3949;
+    --accent: #5a9dff;
+    --warm: #f0894a;
+    --bad: #ef6b5e;
+    --ok: #46b883;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px rgba(0, 0, 0, .35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e141d;
+  --surface: #161f2b;
+  --surface-2: #1b2634;
+  --ink: #e7eef7;
+  --muted: #93a3b8;
+  --line: #2b3949;
+  --accent: #5a9dff;
+  --warm: #f0894a;
+  --bad: #ef6b5e;
+  --ok: #46b883;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.wrap {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px;
+}
+
+header { margin-bottom: 18px; }
+h1 {
+  font-size: clamp(22px, 3.4vw, 30px);
+  font-weight: 600;
+  letter-spacing: -.01em;
+  margin: 0 0 4px;
+  text-wrap: balance;
+}
+.sub { color: var(--muted); margin: 0; font-size: 14px; max-width: 64ch; }
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 880px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- diagram ---------- */
+.diagram {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  min-width: 0;
+}
+.diagram-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i {
+  width: 18px; height: 11px; display: inline-block;
+  border: 1.5px solid var(--muted); background: transparent;
+}
+.legend i.term { border-radius: 6px; }
+.legend i.dec { transform: rotate(45deg) scale(.72); }
+.legend i.io { transform: skewX(-20deg); }
+
+.scroller { overflow: auto; max-height: min(78vh, 900px); padding: 10px; }
+@media (max-width: 880px) { .scroller { max-height: 62vh; } }
+svg { display: block; width: 100%; height: auto; }
+
+.blk rect, .blk polygon {
+  fill: var(--surface-2);
+  stroke: var(--line);
+  stroke-width: 3;
+  transition: fill .18s ease, stroke .18s ease;
+}
+.blk text { fill: var(--ink); font-family: var(--sans); font-size: 27px; }
+.blk.on rect, .blk.on polygon { fill: color-mix(in srgb, var(--accent) 18%, var(--surface)); stroke: var(--accent); stroke-width: 6; }
+.blk.on text { fill: var(--ink); font-weight: 600; }
+.blk.fault.on rect, .blk.fault.on polygon { fill: color-mix(in srgb, var(--bad) 20%, var(--surface)); stroke: var(--bad); }
+.edge { fill: none; stroke: var(--line); stroke-width: 3; }
+.edge.on { stroke: var(--accent); stroke-width: 5; }
+.arrowhead { fill: var(--line); }
+.arrowhead.on { fill: var(--accent); }
+.lbl { fill: var(--muted); font-family: var(--sans); font-size: 24px; font-weight: 500; }
+.lbl.on { fill: var(--accent); font-weight: 700; }
+.loop-note { fill: var(--muted); font-family: var(--sans); font-size: 22px; }
+@media (prefers-reduced-motion: no-preference) {
+  .blk.on rect, .blk.on polygon { animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { stroke-opacity: 1 } 50% { stroke-opacity: .45 } }
+}
+
+/* ---------- panel ---------- */
+.panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 14px;
+}
+.card h2 {
+  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.readouts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.read {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.read .k { font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+.read .v {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.read.set .v { color: var(--accent); }
+
+.state {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.state.cool { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.state.cool .dot { background: var(--accent); }
+.state.heat { color: var(--warm); border-color: color-mix(in srgb, var(--warm) 45%, var(--line)); }
+.state.heat .dot { background: var(--warm); }
+.state.err { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.state.err .dot { background: var(--bad); }
+.state.wait { color: var(--muted); }
+
+.meta { margin-top: 8px; display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.meta b { color: var(--ink); font-family: var(--mono); font-weight: 500; font-variant-numeric: tabular-nums; }
+.bar { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.bar > i { display: block; height: 100%; background: var(--warm); width: 0; transition: width .2s linear; }
+
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.remote { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, transform .06s ease;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mode { font-size: 13px; padding: 9px 6px; }
+.mode[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.key {
+  font-family: var(--mono);
+  font-size: 24px;
+  font-weight: 600;
+  padding: 14px 0;
+}
+.key.queued { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface-2)); }
+
+label.row { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; color: var(--muted); }
+label.row b { font-family: var(--mono); color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--accent); margin: 6px 0 2px; }
+.switch { display: flex; align-items: center; gap: 9px; font-size: 13.5px; margin-top: 10px; cursor: pointer; }
+input[type="checkbox"] { accent-color: var(--bad); width: 16px; height: 16px; }
+
+.runrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+select {
+  font: inherit; color: var(--ink); background: var(--surface-2);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; width: 100%;
+}
+
+.log { font-family: var(--mono); font-size: 12px; display: grid; gap: 3px; max-height: 148px; overflow: auto; }
+.log div { display: flex; gap: 8px; }
+.log .t { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.log .m { color: var(--ink); min-width: 0; }
+.log .m.warn { color: var(--warm); }
+.log .m.bad { color: var(--bad); }
+
+footer { margin-top: 18px; font-size: 12px; color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Схема алгоритма управления кондиционером</h1>
+    <p class="sub">Работающая модель схемы по ГОСТ 19.701-90. Четыре режима — охлаждение, обогрев, вентиляция и автоматический. Выбирайте режим, нажимайте «+» и «−», меняйте температуру: активный блок подсвечивается, и видно, каким путём идёт программа.</p>
+  </header>
+
+  <div class="grid">
+    <section class="diagram">
+      <div class="diagram-head">
+        <div class="legend">
+          <span><i class="term"></i> терминатор</span>
+          <span><i></i> процесс</span>
+          <span><i class="dec"></i> решение</span>
+          <span><i class="io"></i> данные</span>
+        </div>
+      </div>
+      <div class="scroller" id="scroller">
+        <svg id="chart" viewBox="0 0 1380 2790" role="img" aria-label="Схема алгоритма работы программы управления кондиционером"></svg>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="card">
+        <h2>Внутренний блок</h2>
+        <div class="readouts">
+          <div class="read"><div class="k">Tтек, °C</div><div class="v" id="vRoom">26.0</div></div>
+          <div class="read set"><div class="k">Tуст, °C</div><div class="v" id="vSet">24</div></div>
+        </div>
+        <div class="state" id="vState"><span class="dot"></span><span id="vStateText">Компрессор остановлен</span></div>
+        <div class="meta">
+          <div>Режим: <b id="vMode">автоматический</b></div>
+          <div>Вентилятор: <b id="vFan">низкая скорость</b></div>
+          <div>Модельное время: <b id="vClock">0:00</b></div>
+          <div id="pauseWrap" hidden>Защитная пауза: <b id="vPause">3:00</b><div class="bar"><i id="pauseBar"></i></div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Режим работы</h2>
+        <div class="modes">
+          <button class="mode" id="mAuto" data-mode="auto" aria-pressed="true">Авто</button>
+          <button class="mode" id="mCool" data-mode="cool" aria-pressed="false">Охлаждение</button>
+          <button class="mode" id="mHeat" data-mode="heat" aria-pressed="false">Обогрев</button>
+          <button class="mode" id="mFan" data-mode="fan" aria-pressed="false">Вентиляция</button>
+        </div>
+        <div class="meta"><div>При смене режима компрессор останавливается и выдерживается пауза 3 мин.</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Пульт</h2>
+        <div class="remote">
+          <button class="key" id="btnMinus" aria-label="Уменьшить уставку">−</button>
+          <button class="key" id="btnPlus" aria-label="Увеличить уставку">+</button>
+        </div>
+        <div class="meta"><div>Диапазон уставки: <b>+16…+30 °C</b>, шаг 1 °C</div></div>
+      </div>
+
+      <div class="card">
+        <h2>Условия</h2>
+        <label class="row" for="room">Температура в помещении <b id="roomOut">26.0 °C</b></label>
+        <input type="range" id="room" min="10" max="40" step="0.5" value="26">
+        <label class="switch" for="fault"><input type="checkbox" id="fault"> Имитировать отказ датчика</label>
+      </div>
+
+      <div class="card">
+        <h2>Выполнение</h2>
+        <div class="runrow">
+          <button id="btnRun">Пауза</button>
+          <button id="btnStep">Шаг</button>
+          <select id="speed" aria-label="Скорость выполнения">
+            <option value="1100">Медленно</option>
+            <option value="620" selected>Обычно</option>
+            <option value="260">Быстро</option>
+          </select>
+          <button id="btnReset">Сброс</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Журнал</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </aside>
+  </div>
+
+  <footer>Модельное время идёт ускоренно: один шаг схемы — 10 секунд. Гистерезис ±1 °C, защитная пауза компрессора 3 мин, продувка 30 с.</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var chart = document.getElementById('chart');
+  var scroller = document.getElementById('scroller');
+
+  var BLOCKS = [
+    { id: 'start', type: 'term', x: 350, y: 70, w: 260, h: 80, lines: ['Начало'] },
+    { id: 'init', type: 'proc', x: 350, y: 225, w: 520, h: 180, lines: ['Чтение из памяти: режим и уставка Tуст', '(по умолчанию +24 °C, режим — авто).', 'Диапазон уставки: от +16 до +30 °C,', 'шаг 1 °C'] },
+    { id: 'poll', type: 'proc', x: 350, y: 400, w: 520, h: 115, lines: ['Опрос датчика температуры Tтек', '(период ≤ 1 с)'] },
+    { id: 'sensor', type: 'dec', x: 350, y: 565, w: 420, h: 160, lines: ['Датчик', 'исправен?'] },
+    { id: 'err', type: 'proc', x: 810, y: 565, w: 340, h: 140, lines: ['Остановить компрессор', 'и вентилятор,', 'вывести код ошибки E1'], fault: true },
+    { id: 'end', type: 'term', x: 1140, y: 565, w: 210, h: 80, lines: ['Конец'], fault: true },
+    { id: 'plus', type: 'dec', x: 350, y: 760, w: 420, h: 150, lines: ['Нажата', 'кнопка «+»?'] },
+    { id: 'inc', type: 'proc', x: 810, y: 760, w: 340, h: 90, lines: ['Tуст = Tуст + 1 °C'] },
+    { id: 'minus', type: 'dec', x: 350, y: 930, w: 420, h: 150, lines: ['Нажата', 'кнопка «−»?'] },
+    { id: 'dec', type: 'proc', x: 810, y: 930, w: 340, h: 90, lines: ['Tуст = Tуст − 1 °C'] },
+    { id: 'range', type: 'dec', x: 350, y: 1115, w: 460, h: 170, lines: ['Tуст в диапазоне', 'от +16 до +30 °C?'] },
+    { id: 'limit', type: 'proc', x: 810, y: 1115, w: 340, h: 140, lines: ['Вернуть Tуст к пределу', '(+16 или +30 °C),', 'звуковой сигнал'] },
+    { id: 'show', type: 'io', x: 350, y: 1280, w: 460, h: 110, lines: ['Вывод Tтек, Tуст и режима,', 'запись уставки в память'] },
+    { id: 'fanmode', type: 'dec', x: 350, y: 1450, w: 440, h: 160, lines: ['Режим —', 'вентиляция?'] },
+    { id: 'fanonly', type: 'proc', x: 810, y: 1450, w: 340, h: 140, lines: ['Компрессор выключен,', 'вентилятор — заданная', 'скорость'] },
+    { id: 'hot', type: 'dec', x: 350, y: 1690, w: 520, h: 200, lines: ['Режим — охлаждение', 'или авто, и', 'Tтек ≥ Tуст + 1 °C?'] },
+    { id: 'pause1', type: 'dec', x: 810, y: 1690, w: 330, h: 180, lines: ['Прошло ≥ 3 мин', 'после остановки', 'компрессора?'] },
+    { id: 'cool', type: 'proc', x: 1140, y: 1600, w: 280, h: 120, lines: ['Включить компрессор:', 'охлаждение'] },
+    { id: 'wait1', type: 'proc', x: 1140, y: 1780, w: 280, h: 100, lines: ['Ждать окончания', 'защитной паузы'] },
+    { id: 'holdcool', type: 'dec', x: 350, y: 1930, w: 520, h: 180, lines: ['Охлаждение включено', 'и Tтек > Tуст?'] },
+    { id: 'keepcool', type: 'proc', x: 810, y: 1930, w: 340, h: 110, lines: ['Продолжить', 'охлаждение'] },
+    { id: 'cold', type: 'dec', x: 350, y: 2170, w: 520, h: 200, lines: ['Режим — обогрев', 'или авто, и', 'Tтек ≤ Tуст − 1 °C?'] },
+    { id: 'pause2', type: 'dec', x: 810, y: 2170, w: 330, h: 180, lines: ['Прошло ≥ 3 мин', 'после остановки', 'компрессора?'] },
+    { id: 'heat', type: 'proc', x: 1140, y: 2080, w: 280, h: 120, lines: ['Включить компрессор:', 'обогрев'] },
+    { id: 'wait2', type: 'proc', x: 1140, y: 2260, w: 280, h: 100, lines: ['Ждать окончания', 'защитной паузы'] },
+    { id: 'holdheat', type: 'dec', x: 350, y: 2410, w: 520, h: 180, lines: ['Обогрев включён', 'и Tтек < Tуст?'] },
+    { id: 'keepheat', type: 'proc', x: 810, y: 2410, w: 340, h: 110, lines: ['Продолжить', 'обогрев'] },
+    { id: 'stop', type: 'proc', x: 350, y: 2610, w: 500, h: 110, lines: ['Остановить компрессор,', 'продувка вентилятором 30 с'] }
+  ];
+
+  var EDGES = [
+    { id: 'e-start-init', pts: [[350, 110], [350, 135]], head: 1 },
+    { id: 'e-init-poll', pts: [[350, 315], [350, 342]], head: 1 },
+    { id: 'e-poll-sensor', pts: [[350, 458], [350, 485]], head: 1 },
+    { id: 'e-sensor-err', pts: [[560, 565], [640, 565]], head: 1, label: { x: 600, y: 538, t: 'Нет' } },
+    { id: 'e-err-end', pts: [[980, 565], [1035, 565]], head: 1 },
+    { id: 'e-sensor-plus', pts: [[350, 645], [350, 685]], head: 1, label: { x: 392, y: 672, t: 'Да' } },
+    { id: 'e-plus-inc', pts: [[560, 760], [640, 760]], head: 1, label: { x: 600, y: 733, t: 'Да' } },
+    { id: 'e-plus-minus', pts: [[350, 835], [350, 855]], head: 1, label: { x: 396, y: 848, t: 'Нет' } },
+    { id: 'e-inc-minus', pts: [[810, 805], [810, 828], [350, 828], [350, 855]], head: 1 },
+    { id: 'e-minus-dec', pts: [[560, 930], [640, 930]], head: 1, label: { x: 600, y: 903, t: 'Да' } },
+    { id: 'e-minus-range', pts: [[350, 1005], [350, 1030]], head: 1, label: { x: 396, y: 1020, t: 'Нет' } },
+    { id: 'e-dec-range', pts: [[810, 975], [810, 1000], [350, 1000], [350, 1030]], head: 1 },
+    { id: 'e-range-limit', pts: [[580, 1115], [640, 1115]], head: 1, label: { x: 610, y: 1088, t: 'Нет' } },
+    { id: 'e-range-show', pts: [[350, 1200], [350, 1225]], head: 1, label: { x: 392, y: 1216, t: 'Да' } },
+    { id: 'e-limit-show', pts: [[810, 1185], [810, 1205], [350, 1205], [350, 1225]], head: 1 },
+    { id: 'e-show-fanmode', pts: [[350, 1335], [350, 1370]], head: 1 },
+    { id: 'e-fanmode-fanonly', pts: [[570, 1450], [640, 1450]], head: 1, label: { x: 605, y: 1423, t: 'Да' } },
+    { id: 'e-fanmode-hot', pts: [[350, 1530], [350, 1590]], head: 1, label: { x: 396, y: 1562, t: 'Нет' } },
+    { id: 'e-hot-pause1', pts: [[610, 1690], [645, 1690]], head: 1, label: { x: 627, y: 1660, t: 'Да' } },
+    { id: 'e-pause1-cool', pts: [[810, 1600], [1000, 1600]], head: 1, label: { x: 905, y: 1572, t: 'Да' } },
+    { id: 'e-pause1-wait1', pts: [[810, 1780], [1000, 1780]], head: 1, label: { x: 905, y: 1752, t: 'Нет' } },
+    { id: 'e-hot-holdcool', pts: [[350, 1790], [350, 1840]], head: 1, label: { x: 396, y: 1815, t: 'Нет' } },
+    { id: 'e-holdcool-keepcool', pts: [[610, 1930], [640, 1930]], head: 1, label: { x: 625, y: 1900, t: 'Да' } },
+    { id: 'e-holdcool-cold', pts: [[350, 2020], [350, 2070]], head: 1, label: { x: 396, y: 2045, t: 'Нет' } },
+    { id: 'e-cold-pause2', pts: [[610, 2170], [645, 2170]], head: 1, label: { x: 627, y: 2140, t: 'Да' } },
+    { id: 'e-pause2-heat', pts: [[810, 2080], [1000, 2080]], head: 1, label: { x: 905, y: 2052, t: 'Да' } },
+    { id: 'e-pause2-wait2', pts: [[810, 2260], [1000, 2260]], head: 1, label: { x: 905, y: 2232, t: 'Нет' } },
+    { id: 'e-cold-holdheat', pts: [[350, 2270], [350, 2320]], head: 1, label: { x: 396, y: 2295, t: 'Нет' } },
+    { id: 'e-holdheat-keepheat', pts: [[610, 2410], [640, 2410]], head: 1, label: { x: 625, y: 2380, t: 'Да' } },
+    { id: 'e-holdheat-stop', pts: [[350, 2500], [350, 2555]], head: 1, label: { x: 396, y: 2528, t: 'Нет' } },
+    { id: 'r-fan', pts: [[980, 1450], [1320, 1450], [1320, 2720]] },
+    { id: 'r-cool', pts: [[1280, 1600], [1320, 1600]] },
+    { id: 'r-wait1', pts: [[1280, 1780], [1320, 1780]] },
+    { id: 'r-keepcool', pts: [[980, 1930], [1320, 1930]] },
+    { id: 'r-heat', pts: [[1280, 2080], [1320, 2080]] },
+    { id: 'r-wait2', pts: [[1280, 2260], [1320, 2260]] },
+    { id: 'r-keepheat', pts: [[980, 2410], [1320, 2410]] },
+    { id: 'r-stop', pts: [[350, 2665], [350, 2720]] },
+    { id: 'e-loop', pts: [[1320, 2720], [55, 2720], [55, 400], [90, 400]], head: 1 }
+  ];
+
+  function el(name, attrs) {
+    var n = document.createElementNS(SVG_NS, name);
+    for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, attrs[k]); }
+    return n;
+  }
+
+  function shapeFor(b) {
+    var hw = b.w / 2, hh = b.h / 2;
+    if (b.type === 'dec') {
+      return el('polygon', { points: [b.x + ',' + (b.y - hh), (b.x + hw) + ',' + b.y, b.x + ',' + (b.y + hh), (b.x - hw) + ',' + b.y].join(' ') });
+    }
+    if (b.type === 'io') {
+      var s = 26;
+      return el('polygon', { points: [(b.x - hw + s) + ',' + (b.y - hh), (b.x + hw + s) + ',' + (b.y - hh), (b.x + hw - s) + ',' + (b.y + hh), (b.x - hw - s) + ',' + (b.y + hh)].join(' ') });
+    }
+    return el('rect', { x: b.x - hw, y: b.y - hh, width: b.w, height: b.h, rx: b.type === 'term' ? hh : 8 });
+  }
+
+  var groups = {};
+  BLOCKS.forEach(function (b) {
+    var g = el('g', { class: 'blk' + (b.fault ? ' fault' : ''), id: 'b-' + b.id });
+    g.appendChild(shapeFor(b));
+    var lh = 34, startY = b.y - (b.lines.length - 1) * lh / 2 + 9;
+    var t = el('text', { x: b.x, y: startY, 'text-anchor': 'middle' });
+    b.lines.forEach(function (ln, i) {
+      var ts = el('tspan', { x: b.x, dy: i === 0 ? 0 : lh });
+      ts.textContent = ln;
+      t.appendChild(ts);
+    });
+    g.appendChild(t);
+    chart.appendChild(g);
+    groups[b.id] = g;
+  });
+
+  var edgeEls = {};
+  EDGES.forEach(function (e) {
+    var g = el('g', { id: e.id });
+    var d = 'M ' + e.pts.map(function (p) { return p[0] + ' ' + p[1]; }).join(' L ');
+    g.appendChild(el('path', { class: 'edge', d: d }));
+    if (e.head) {
+      var a = e.pts[e.pts.length - 2], b2 = e.pts[e.pts.length - 1];
+      var dx = b2[0] - a[0], dy = b2[1] - a[1];
+      var len = Math.hypot(dx, dy) || 1;
+      var ux = dx / len, uy = dy / len, px = -uy, py = ux, s = 13;
+      var pts = [b2[0] + ',' + b2[1],
+        (b2[0] - ux * s * 1.8 + px * s) + ',' + (b2[1] - uy * s * 1.8 + py * s),
+        (b2[0] - ux * s * 1.8 - px * s) + ',' + (b2[1] - uy * s * 1.8 - py * s)].join(' ');
+      g.appendChild(el('polygon', { class: 'arrowhead', points: pts }));
+    }
+    if (e.label) {
+      var lt = el('text', { class: 'lbl', x: e.label.x, y: e.label.y, 'text-anchor': 'middle' });
+      lt.textContent = e.label.t;
+      g.appendChild(lt);
+    }
+    chart.appendChild(g);
+    edgeEls[e.id] = g;
+  });
+
+  var note = el('text', { class: 'loop-note', x: 36, y: 1560, 'text-anchor': 'middle', transform: 'rotate(-90 36 1560)' });
+  note.textContent = 'Возврат к опросу датчика';
+  chart.appendChild(note);
+
+  /* ---------- model ---------- */
+  var SIM_STEP = 10;
+  var PROTECT = 180;
+  var PURGE = 30;
+  var MODE_RU = { auto: 'автоматический', cool: 'охлаждение', heat: 'обогрев', fan: 'вентиляция' };
+
+  var S;
+  function initState() {
+    S = {
+      cur: 'start', set: 24, room: 26, sensorOk: true, mode: 'auto',
+      comp: 'off', lastStop: -PROTECT, clock: 0,
+      qPlus: false, qMinus: false, halted: false, purgeUntil: -1, waiting: false, fanFull: false
+    };
+  }
+  initState();
+
+  var running = true, timer = null, lastEdge = null;
+
+  function fmt(sec) {
+    var m = Math.floor(sec / 60), s = Math.round(sec % 60);
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  var logEl = document.getElementById('log');
+  function log(msg, kind) {
+    var row = document.createElement('div');
+    var t = document.createElement('span'); t.className = 't'; t.textContent = fmt(S.clock);
+    var m = document.createElement('span'); m.className = 'm' + (kind ? ' ' + kind : ''); m.textContent = msg;
+    row.appendChild(t); row.appendChild(m);
+    logEl.insertBefore(row, logEl.firstChild);
+    while (logEl.children.length > 40) logEl.removeChild(logEl.lastChild);
+  }
+
+  function clearEdge() {
+    if (!lastEdge || !edgeEls[lastEdge]) return;
+    var g = edgeEls[lastEdge];
+    g.querySelector('.edge').classList.remove('on');
+    var h = g.querySelector('.arrowhead'); if (h) h.classList.remove('on');
+    var l = g.querySelector('.lbl'); if (l) l.classList.remove('on');
+  }
+
+  function highlight(id, edgeId) {
+    Object.keys(groups).forEach(function (k) { groups[k].classList.toggle('on', k === id); });
+    clearEdge();
+    if (edgeId && edgeEls[edgeId]) {
+      var g = edgeEls[edgeId];
+      g.querySelector('.edge').classList.add('on');
+      var h = g.querySelector('.arrowhead'); if (h) h.classList.add('on');
+      var l = g.querySelector('.lbl'); if (l) l.classList.add('on');
+      lastEdge = edgeId;
+    }
+    var grp = groups[id];
+    if (grp && grp.getBBox) {
+      var bb = grp.getBBox();
+      var scale = chart.clientWidth / 1380;
+      var target = (bb.y + bb.height / 2) * scale - scroller.clientHeight / 2;
+      scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+    }
+  }
+
+  function drift() {
+    if (!S.sensorOk) return;
+    if (S.comp === 'cool') S.room -= 0.25;
+    else if (S.comp === 'heat') S.room += 0.25;
+    else S.room += 0.06;
+    S.room = Math.round(Math.max(5, Math.min(45, S.room)) * 10) / 10;
+  }
+
+  function stopCompressor(reason) {
+    if (S.comp !== 'off') {
+      S.lastStop = S.clock;
+      S.purgeUntil = S.clock + PURGE;
+      S.comp = 'off';
+      if (reason) log(reason);
+      return true;
+    }
+    S.comp = 'off';
+    return false;
+  }
+
+  function advance() {
+    if (S.halted) return;
+    var cur = S.cur, next = cur, edge = null;
+
+    switch (cur) {
+      case 'start': next = 'init'; edge = 'e-start-init'; break;
+      case 'init':
+        log('Из памяти: уставка ' + S.set + ' °C, режим — ' + MODE_RU[S.mode]);
+        next = 'poll'; edge = 'e-init-poll'; break;
+      case 'poll': next = 'sensor'; edge = 'e-poll-sensor'; break;
+      case 'sensor':
+        if (S.sensorOk) { next = 'plus'; edge = 'e-sensor-plus'; }
+        else { next = 'err'; edge = 'e-sensor-err'; }
+        break;
+      case 'err':
+        S.comp = 'off'; S.purgeUntil = -1; S.fanFull = false;
+        log('Отказ датчика: компрессор и вентилятор остановлены, код E1', 'bad');
+        next = 'end'; edge = 'e-err-end'; break;
+      case 'end':
+        S.halted = true; running = false; stopTimer(); updateRun();
+        log('Программа остановлена. Снимите отказ датчика и нажмите «Сброс»', 'bad');
+        next = 'end'; break;
+      case 'plus':
+        if (S.qPlus) { next = 'inc'; edge = 'e-plus-inc'; }
+        else { next = 'minus'; edge = 'e-plus-minus'; }
+        break;
+      case 'inc':
+        S.qPlus = false; S.set += 1;
+        log('Кнопка «+»: уставка → ' + S.set + ' °C');
+        next = 'minus'; edge = 'e-inc-minus'; break;
+      case 'minus':
+        if (S.qMinus) { next = 'dec'; edge = 'e-minus-dec'; }
+        else { next = 'range'; edge = 'e-minus-range'; }
+        break;
+      case 'dec':
+        S.qMinus = false; S.set -= 1;
+        log('Кнопка «−»: уставка → ' + S.set + ' °C');
+        next = 'range'; edge = 'e-dec-range'; break;
+      case 'range':
+        if (S.set >= 16 && S.set <= 30) { next = 'show'; edge = 'e-range-show'; }
+        else { next = 'limit'; edge = 'e-range-limit'; }
+        break;
+      case 'limit':
+        S.set = S.set > 30 ? 30 : 16;
+        log('Предел ' + S.set + ' °C: уставка не изменяется, звуковой сигнал', 'warn');
+        next = 'show'; edge = 'e-limit-show'; break;
+      case 'show': next = 'fanmode'; edge = 'e-show-fanmode'; break;
+
+      case 'fanmode':
+        if (S.mode === 'fan') { next = 'fanonly'; edge = 'e-fanmode-fanonly'; }
+        else { next = 'hot'; edge = 'e-fanmode-hot'; }
+        break;
+      case 'fanonly':
+        stopCompressor('Режим вентиляции: компрессор выключен');
+        S.fanFull = true; S.waiting = false;
+        next = 'poll'; edge = 'e-loop'; break;
+
+      case 'hot':
+        S.fanFull = false;
+        if ((S.mode === 'cool' || S.mode === 'auto') && S.room >= S.set + 1) { next = 'pause1'; edge = 'e-hot-pause1'; }
+        else { next = 'holdcool'; edge = 'e-hot-holdcool'; }
+        break;
+      case 'pause1':
+        if (S.clock - S.lastStop >= PROTECT) { next = 'cool'; edge = 'e-pause1-cool'; }
+        else { next = 'wait1'; edge = 'e-pause1-wait1'; }
+        break;
+      case 'cool':
+        if (S.comp !== 'cool') log('Компрессор включён: охлаждение (порог Tуст + 1 °C)');
+        S.comp = 'cool'; S.waiting = false; S.purgeUntil = -1;
+        next = 'poll'; edge = 'e-loop'; break;
+      case 'wait1':
+        S.waiting = true;
+        next = 'poll'; edge = 'e-loop'; break;
+
+      case 'holdcool':
+        if (S.comp === 'cool' && S.room > S.set) { next = 'keepcool'; edge = 'e-holdcool-keepcool'; }
+        else { next = 'cold'; edge = 'e-holdcool-cold'; }
+        break;
+      case 'keepcool':
+        S.waiting = false;
+        next = 'poll'; edge = 'e-loop'; break;
+
+      case 'cold':
+        if ((S.mode === 'heat' || S.mode === 'auto') && S.room <= S.set - 1) { next = 'pause2'; edge = 'e-cold-pause2'; }
+        else { next = 'holdheat'; edge = 'e-cold-holdheat'; }
+        break;
+      case 'pause2':
+        if (S.clock - S.lastStop >= PROTECT) { next = 'heat'; edge = 'e-pause2-heat'; }
+        else { next = 'wait2'; edge = 'e-pause2-wait2'; }
+        break;
+      case 'heat':
+        if (S.comp !== 'heat') log('Компрессор включён: обогрев (порог Tуст − 1 °C)');
+        S.comp = 'heat'; S.waiting = false; S.purgeUntil = -1;
+        next = 'poll'; edge = 'e-loop'; break;
+      case 'wait2':
+        S.waiting = true;
+        next = 'poll'; edge = 'e-loop'; break;
+
+      case 'holdheat':
+        if (S.comp === 'heat' && S.room < S.set) { next = 'keepheat'; edge = 'e-holdheat-keepheat'; }
+        else { next = 'stop'; edge = 'e-holdheat-stop'; }
+        break;
+      case 'keepheat':
+        S.waiting = false;
+        next = 'poll'; edge = 'e-loop'; break;
+
+      case 'stop':
+        stopCompressor('Уставка достигнута: компрессор остановлен, продувка 30 с');
+        S.waiting = false;
+        next = 'poll'; edge = 'e-loop'; break;
+    }
+
+    S.clock += SIM_STEP;
+    drift();
+    S.cur = next;
+    highlight(next, edge);
+    render();
+  }
+
+  /* ---------- rendering ---------- */
+  var vRoom = document.getElementById('vRoom'), vSet = document.getElementById('vSet');
+  var vState = document.getElementById('vState'), vStateText = document.getElementById('vStateText');
+  var vFan = document.getElementById('vFan'), vClock = document.getElementById('vClock'), vMode = document.getElementById('vMode');
+  var pauseWrap = document.getElementById('pauseWrap'), vPause = document.getElementById('vPause'), pauseBar = document.getElementById('pauseBar');
+  var roomSlider = document.getElementById('room'), roomOut = document.getElementById('roomOut');
+  var btnPlus = document.getElementById('btnPlus'), btnMinus = document.getElementById('btnMinus');
+  var modeBtns = Array.prototype.slice.call(document.querySelectorAll('.mode'));
+
+  function render() {
+    vRoom.textContent = S.sensorOk ? S.room.toFixed(1) : '— —';
+    vSet.textContent = S.set;
+    vMode.textContent = MODE_RU[S.mode];
+    roomOut.textContent = S.room.toFixed(1) + ' °C';
+    if (document.activeElement !== roomSlider) roomSlider.value = String(S.room);
+    vClock.textContent = fmt(S.clock);
+    modeBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.mode === S.mode)); });
+
+    vState.className = 'state';
+    if (!S.sensorOk) { vState.classList.add('err'); vStateText.textContent = 'Авария E1 — отказ датчика'; }
+    else if (S.comp === 'cool') { vState.classList.add('cool'); vStateText.textContent = 'Компрессор: охлаждение'; }
+    else if (S.comp === 'heat') { vState.classList.add('heat'); vStateText.textContent = 'Компрессор: обогрев'; }
+    else if (S.mode === 'fan') { vStateText.textContent = 'Только вентиляция'; }
+    else if (S.waiting) { vState.classList.add('wait'); vStateText.textContent = 'Ожидание защитной паузы'; }
+    else { vStateText.textContent = 'Компрессор остановлен'; }
+
+    if (!S.sensorOk) vFan.textContent = 'остановлен';
+    else if (S.comp !== 'off') vFan.textContent = 'рабочая скорость';
+    else if (S.fanFull) vFan.textContent = 'заданная скорость';
+    else if (S.clock < S.purgeUntil) vFan.textContent = 'продувка, ' + Math.max(0, Math.round(S.purgeUntil - S.clock)) + ' с';
+    else vFan.textContent = 'низкая скорость';
+
+    var left = PROTECT - (S.clock - S.lastStop);
+    if (left > 0 && S.sensorOk && S.comp === 'off' && S.mode !== 'fan') {
+      pauseWrap.hidden = false;
+      vPause.textContent = fmt(left);
+      pauseBar.style.width = (100 - left / PROTECT * 100).toFixed(0) + '%';
+    } else {
+      pauseWrap.hidden = true;
+    }
+
+    btnPlus.classList.toggle('queued', S.qPlus);
+    btnMinus.classList.toggle('queued', S.qMinus);
+  }
+
+  /* ---------- controls ---------- */
+  var btnRun = document.getElementById('btnRun'), btnStep = document.getElementById('btnStep');
+  var btnReset = document.getElementById('btnReset'), speed = document.getElementById('speed');
+  var fault = document.getElementById('fault');
+
+  function startTimer() { stopTimer(); timer = setInterval(advance, parseInt(speed.value, 10)); }
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+  function updateRun() { btnRun.textContent = running ? 'Пауза' : 'Пуск'; btnStep.disabled = running; }
+
+  btnRun.addEventListener('click', function () {
+    if (S.halted) return;
+    running = !running;
+    if (running) startTimer(); else stopTimer();
+    updateRun();
+  });
+  btnStep.addEventListener('click', function () { if (!running) advance(); });
+  speed.addEventListener('change', function () { if (running) startTimer(); });
+  btnReset.addEventListener('click', function () {
+    stopTimer();
+    var keepMode = S.mode;
+    initState();
+    S.mode = keepMode;
+    S.room = parseFloat(roomSlider.value);
+    S.sensorOk = !fault.checked;
+    logEl.textContent = '';
+    lastEdge = null;
+    running = true; updateRun();
+    highlight('start', null); render(); startTimer();
+    log('Сброс модели');
+  });
+
+  btnPlus.addEventListener('click', function () { S.qPlus = true; S.qMinus = false; render(); });
+  btnMinus.addEventListener('click', function () { S.qMinus = true; S.qPlus = false; render(); });
+
+  modeBtns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var m = b.dataset.mode;
+      if (m === S.mode) return;
+      S.mode = m;
+      var stopped = stopCompressor(null);
+      S.waiting = false; S.fanFull = (m === 'fan');
+      log('Режим: ' + MODE_RU[m] + (stopped ? ' — компрессор остановлен, пауза 3 мин' : ''));
+      render();
+    });
+  });
+
+  roomSlider.addEventListener('input', function () {
+    S.room = parseFloat(roomSlider.value);
+    render();
+  });
+  fault.addEventListener('change', function () {
+    S.sensorOk = !fault.checked;
+    if (!S.sensorOk) log('Имитация: датчик отключён', 'warn');
+    else if (S.halted) log('Датчик восстановлен — нажмите «Сброс»');
+    else log('Датчик восстановлен');
+    render();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.target && /input|select|textarea|button/i.test(e.target.tagName)) return;
+    if (e.key === '+' || e.key === '=' || e.key === 'ArrowUp') { S.qPlus = true; S.qMinus = false; render(); }
+    if (e.key === '-' || e.key === 'ArrowDown') { S.qMinus = true; S.qPlus = false; render(); }
+  });
+
+  highlight('start', null);
+  render();
+  log('Модель запущена');
+  updateRun();
+  startTimer();
+})();
+</script>
+
+</body>
+</html>
