@@ -9,7 +9,7 @@
 | № | Тема | Работа | Файлы |
 |---|---|---|---|
 | 1 | Стандартизация | Техническое задание на программу управления бытовым кондиционером (ГОСТ 19.201-78) | [Отчёт](1_Standartizaciya/Отчет_ТЗ_кондиционер.docx), [интерактивная схема](1_Standartizaciya/Схема_алгоритма_живая.html), [описание](1_Standartizaciya/README.md), презентации: [ТЗ](1_Standartizaciya/Prezentaciya_TZ_kondicioner.pdf), [ГОСТ 19.301-79](1_Standartizaciya/Prezentaciya_GOST_19.301-79.pdf) |
-| 2 | Жизненный цикл | Жизненный цикл программного обеспечения и его модели | [Отчёт](2_Zhiznennyj_cikl/Otchet_2_Zhiznennyj_cikl.docx) |
+| 2 | Жизненный цикл | Жизненный цикл программного обеспечения и его модели | [Отчёт](2_Zhiznennyj_cikl/Otchet_2_Zhiznennyj_cikl.docx), [презентация](2_Zhiznennyj_cikl/Prezentaciya_GOST_R_57193-2025.pdf) |
 | 3 | Полуформальные методы | Диаграммы причин-следствий как полуформальный метод спецификации и верификации | [Отчёт](3_Poluformalnye_metody/Otchet_3_Prichinno-sledstvennye_diagrammy.docx), [презентация](3_Poluformalnye_metody/Prezentaciya_Prichinno-sledstvennye_diagrammy.pdf) |
 | 4 | Парадигмы языков | Машинный код и язык ассемблера в системе парадигм программирования | [Отчёт](4_Paradigmy/Otchet_4_Paradigmy.docx), [презентация](4_Paradigmy/Prezentaciya_Assembler.pdf) |
 | 5 | Контроль версий | Лабораторная работа № 1. Знакомство с Git и GitHub; доклад о системе ClearCase | [Отчёт](5_Kontrol_versij/Otchet_LR1_Git.docx), [презентация ClearCase](5_Kontrol_versij/Prezentaciya_ClearCase.pdf) |
